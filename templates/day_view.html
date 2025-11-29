@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ date }} - 日视图</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        .hour-cell { 
+            height: 120px; 
+            border: 1px solid #dee2e6; 
+            position: relative; 
+            background: #fff;
+        }
+        .hour-label { 
+            font-size: 0.75rem; 
+            color: #6c757d; 
+            position: absolute; 
+            top: 2px; 
+            left: 4px;
+            z-index: 5;
+        }
+        .hour-cell.current-hour {
+            background-color: #fff3cd;
+            border: 2px solid #ffc107;
+        }
+        .event-bar {
+            height: 24px;
+            font-size: 0.75rem;
+            color: white;
+            padding: 0 4px;
+            border-radius: 4px;
+            position: absolute; 
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            cursor: pointer;
+            box-shadow: 1px 1px 2px rgba(0,0,0,0.2);
+            z-index: 10;
+            line-height: 24px;
+            opacity: 0.9;
+        }
+        .event-bar:hover { opacity: 1; z-index: 20; transform: scale(1.02); }
+    </style>
+</head>
+<body class="p-4 bg-light">
+    <div class="container bg-white p-4 shadow-sm rounded">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <div>
+                <a href="/" class="btn btn-secondary me-2">&larr; 返回月视图</a>
+                <span class="h3 align-middle">{{ date }}</span>
+            </div>
+            <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#timerModal">⏱️ 记录新事件</button>
+        </div>
+
+        <div id="dayGrid"></div>
+    </div>
+
+    <div class="modal fade" id="timerModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">时间记录</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <ul class="nav nav-tabs mb-3" id="myTab" role="tablist">
+                        <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#manual">手动录入</button></li>
+                        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#timer">计时器</button></li>
+                    </ul>
+
+                    <div class="tab-content">
+                        <div class="tab-pane fade show active" id="manual">
+                            <input type="text" id="manualName" class="form-control mb-2" placeholder="事件名称">
+                            <input type="datetime-local" id="manualStart" class="form-control mb-2">
+                            <input type="datetime-local" id="manualEnd" class="form-control mb-2">
+                            <button class="btn btn-primary w-100" onclick="submitManual()">保存</button>
+                        </div>
+
+                        <div class="tab-pane fade" id="timer">
+                            <input type="text" id="timerName" class="form-control mb-3" placeholder="事件名称 (如: 阅读)">
+                            
+                            <div class="d-flex gap-2 mb-3">
+                                <button id="btnModeStopwatch" class="btn btn-outline-dark active w-50" onclick="setMode('stopwatch')">正计时</button>
+                                <button id="btnModeCountdown" class="btn btn-outline-dark w-50" onclick="setMode('countdown')">倒计时</button>
+                            </div>
+
+                            <div id="countdownSettings" class="d-none mb-3">
+                                <label>设置时长 (分钟):</label>
+                                <input type="number" id="countdownMinutes" class="form-control" value="25">
+                            </div>
+
+                            <div class="text-center display-4 mb-3" id="timeDisplay">00:00:00</div>
+                            
+                            <button id="btnStart" class="btn btn-success w-100 mb-2" onclick="startTimer()">开始</button>
+                            <button id="btnStop" class="btn btn-danger w-100" onclick="stopTimer()" disabled>结束 / 中止</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="modal fade" id="editModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title">编辑事件</h5></div>
+                <div class="modal-body">
+                    <input type="hidden" id="editId">
+                    <label>名称</label><input type="text" id="editName" class="form-control mb-2">
+                    <label>开始</label><input type="datetime-local" id="editStart" class="form-control mb-2">
+                    <label>结束</label><input type="datetime-local" id="editEnd" class="form-control mb-2">
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-danger" onclick="deleteEvent()">删除</button>
+                    <button class="btn btn-primary" onclick="saveEdit()">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="/static/script.js"></script>
+
+    <script>
+        const events = {{ events | tojson }};
+        const viewDateStr = "{{ date }}"; 
+
+        const dayGrid = document.getElementById('dayGrid');
+        const rowLabels = ["凌晨", "上午", "下午", "晚上"];
+        
+        let gridHtml = '';
+        for(let row=0; row<4; row++) {
+            gridHtml += `<div class="row mb-3">
+                <div class="col-12 h6 text-secondary border-bottom pb-1 mb-2">${rowLabels[row]} (${row*6}:00 - ${(row+1)*6-1}:59)</div>
+                <div class="row g-0">`;
+            for(let col=0; col<6; col++) {
+                let hour = row * 6 + col;
+                gridHtml += `
+                <div class="col-2 hour-cell" id="hour-${hour}">
+                    <span class="hour-label">${String(hour).padStart(2, '0')}:00</span>
+                </div>`;
+            }
+            gridHtml += `</div></div>`;
+        }
+        dayGrid.innerHTML = gridHtml;
+
+        const now = new Date();
+        const todayStr = now.toISOString().split('T')[0]; 
+        if (viewDateStr === todayStr) {
+            let currentHour = now.getHours();
+            let cell = document.getElementById(`hour-${currentHour}`);
+            if(cell) cell.classList.add('current-hour');
+        }
+
+        // 初始化 Modal (此时 bootstrap 已定义，不会报错了)
+        const editModal = new bootstrap.Modal(document.getElementById('editModal'));
+
+        function renderEvents() {
+            let hourStackLevels = Array(24).fill(0);
+
+            events.forEach(e => {
+                let startDate = new Date(e.start);
+                let endDate = new Date(e.end);
+                let startHour = startDate.getHours();
+                let endHour = endDate.getHours();
+                
+                let bgColors = ['bg-primary', 'bg-success', 'bg-danger', 'bg-info', 'bg-warning text-dark', 'bg-dark'];
+                let colorClass = bgColors[e.name.length % bgColors.length];
+
+                for (let h = startHour; h <= endHour; h++) {
+                    let cell = document.getElementById(`hour-${h}`);
+                    if (!cell) continue;
+
+                    let startMin = (h === startHour) ? startDate.getMinutes() : 0;
+                    let endMin = (h === endHour) ? endDate.getMinutes() : 60;
+                    
+                    if (startMin >= endMin) continue;
+
+                    let leftPercent = (startMin / 60) * 100;
+                    let widthPercent = ((endMin - startMin) / 60) * 100;
+                    let topOffset = 25 + (hourStackLevels[h] * 28); 
+                    hourStackLevels[h]++; 
+
+                    let bar = document.createElement('div');
+                    bar.className = `event-bar ${colorClass}`;
+                    bar.style.left = `${leftPercent}%`;
+                    bar.style.width = `${widthPercent}%`;
+                    bar.style.top = `${topOffset}px`;
+                    
+                    if (h === startHour) {
+                        bar.innerText = e.name;
+                    }
+                    
+                    // 绑定点击事件
+                    bar.onclick = (ev) => {
+                        ev.stopPropagation(); 
+                        openEditModal(e); 
+                    };
+
+                    cell.appendChild(bar);
+                }
+            });
+        }
+
+        renderEvents();
+
+        let currentEditId = null;
+
+        function openEditModal(event) {
+            currentEditId = event.id;
+            document.getElementById('editId').value = event.id;
+            document.getElementById('editName').value = event.name;
+            document.getElementById('editStart').value = event.start.slice(0, 16);
+            document.getElementById('editEnd').value = event.end.slice(0, 16);
+            editModal.show();
+        }
+
+        function deleteEvent() {
+            if(!confirm('确定删除?')) return;
+            fetch('/api/delete', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({id: currentEditId})
+            }).then(() => location.reload());
+        }
+
+        function saveEdit() {
+            fetch('/api/update', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    id: currentEditId,
+                    name: document.getElementById('editName').value,
+                    start: document.getElementById('editStart').value,
+                    end: document.getElementById('editEnd').value
+                })
+            }).then(() => location.reload());
+        }
+    </script>
+</body>
+</html>
